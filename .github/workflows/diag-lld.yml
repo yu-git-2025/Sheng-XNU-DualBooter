@@ -1,0 +1,15 @@
+name: diag-lld
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: macos-26-intel
+    steps:
+      - name: Locate lld-link and show lld tools
+        run: |
+          echo "LLD prefix: $(brew --prefix lld)"
+          ls -la "$(brew --prefix lld)/bin" 2>&1 | head -40
+          echo "--- find lld-link ---"
+          find /usr/local /Applications -name 'lld-link*' -maxdepth 6 2>/dev/null | head -20
+          echo "--- llvm@20 bin ---"
+          ls "$(brew --prefix llvm@20)/bin" 2>/dev/null | grep -E 'lld|llvm-(lib|rc|nm|objcopy)' || true
