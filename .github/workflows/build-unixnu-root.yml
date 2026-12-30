@@ -1,0 +1,110 @@
+name: build-unixnu-root
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-unixnu-root
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      UNIXNU_IPSW_JOBS: "16"
+      UNIXNU_IPSW: "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
+      PARTITION_GIB: "128"
+      DATA_GIB: "108"
+
+    steps:
+      - name: Check out DualBooter tools
+        uses: actions/checkout@v4
+        with:
+          path: dualboot
+
+      - name: Check out UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: main
+          path: dualboot/UniXNU
+          submodules: recursive
+
+      - name: Check out UniXNU-sheng
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU-sheng
+          ref: main
+          path: dualboot/UniXNU-sheng
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install IPSW and zstd tools
+        run: |
+          brew install blacktop/tap/ipsw zstd
+          command -v ipsw
+          command -v zstd
+
+      - name: Show free disk before build
+        run: df -h
+
+      - name: Patch device for unixnu partition
+        working-directory: dualboot
+        run: |
+          python3 tools/patch_unixnu_sheng.py UniXNU-sheng \
+            --partition-gib "$PARTITION_GIB" \
+            --data-gib "$DATA_GIB" \
+            --report unixnu-patch.json
+
+      - name: Build full-partition unixnu root image
+        working-directory: dualboot
+        run: |
+          python3 tools/make_unixnu_root.py \
+            --unixnu UniXNU \
+            --device UniXNU-sheng \
+            --os macos-27 \
+            --ipsw "$UNIXNU_IPSW" \
+            --partition-gib "$PARTITION_GIB" \
+            --output unixnu-root.img
+          ls -lh unixnu-root.img
+          df -h
+
+      - name: Compress and split root image
+        working-directory: dualboot
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          zstd -T0 -3 --sparse -c unixnu-root.img | split -b 1500M -a 3 - artifacts/unixnu-root.img.zst.part-
+          shasum -a 256 artifacts/unixnu-root.img.zst.part-* > artifacts/SHA256SUMS
+          ls -lh artifacts
+
+      - name: Publish draft release
+        working-directory: dualboot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="unixnu-root-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cat > release-notes.md <<'EOF'
+          unixnu-root.img 的 zstd 压缩分片，目标分区 unixnu = 128 GiB，macOS 27.3 (26C5035r)。
+          对应设备：Xiaomi Pad 6S Pro (sheng) 12GB / 256GB，HyperOS 3.0.306。
+          这是 draft 草稿，只有仓库有写权限的账号可见；下载完成后可删除。
+          下载全部分片和 SHA256SUMS 后，按文件名顺序拼接，再用 zstd 解压得到 unixnu-root.img。
+          EOF
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "unixnu-root macOS 27.3 128GiB (run ${GITHUB_RUN_NUMBER})" \
+            --notes-file release-notes.md \
+            artifacts/unixnu-root.img.zst.part-* \
+            artifacts/SHA256SUMS \
+            unixnu-patch.json
+          echo "Draft release tag: $tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download all parts from the draft release; do not flash until SHA256SUMS and the local assembly are verified." >> "$GITHUB_STEP_SUMMARY"
