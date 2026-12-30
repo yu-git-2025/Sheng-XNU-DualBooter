@@ -1,0 +1,22 @@
+name: diag-intel
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: macos-26-intel
+    steps:
+      - name: Inspect preinstalled toolchain
+        run: |
+          echo "LLVM20=$(brew --prefix llvm@20 2>&1)"
+          echo "LLVM=$(brew --prefix llvm 2>&1)"
+          echo "LLD=$(brew --prefix lld 2>&1)"
+          for d in "$(brew --prefix llvm@20 2>/dev/null)/bin" /usr/local/opt/llvm/bin /usr/local/opt/llvm@21/bin; do
+            echo "== $d =="
+            ls "$d" 2>/dev/null | grep -E '^(clang|clang\+\+|lld|lld-link|ld64\.lld|llvm-lib|llvm-rc|llvm-nm|llvm-objcopy)$' || true
+          done
+          for t in dtc mtools bison unifdef glslangValidator glslang ipsw lld-link llvm-rc rustup cargo cmake ninja zstd pkgconf; do
+            printf '%s: ' "$t"
+            command -v "$t" || echo MISSING
+          done
+          echo "--- brew formulas ---"
+          brew list --formula | tr '\n' ' '
